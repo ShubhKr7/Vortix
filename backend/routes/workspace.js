@@ -42,13 +42,20 @@ router.post('/create', authenticate, async (req, res) => {
 router.post('/join', authenticate, async (req, res) => {
   try {
     const { inviteCode } = req.body;
-    const workspace = await Workspace.findOne({ inviteCode });
-    if (!workspace) throw new Error('Invalid invite code');
+    const normalizedCode = typeof inviteCode === 'string' ? inviteCode.trim().toUpperCase() : '';
+    if (!normalizedCode) {
+      return res.status(400).json({ error: 'Invite code is required' });
+    }
+
+    const workspace = await Workspace.findOne({ inviteCode: normalizedCode });
+    if (!workspace) {
+      return res.status(400).json({ error: 'Invalid invite code' });
+    }
     
-    if (!workspace.members.includes(req.userId)) {
+    if (!workspace.members.some((m) => m.toString() === req.userId)) {
       workspace.members.push(req.userId);
       await workspace.save();
-      await User.findByIdAndUpdate(req.userId, { $push: { workspaceIds: workspace._id } });
+      await User.findByIdAndUpdate(req.userId, { $addToSet: { workspaceIds: workspace._id } });
     }
     
     res.json(workspace);

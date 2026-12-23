@@ -47,11 +47,23 @@ export default function DashboardPage() {
     }
   };
 
+  const [joinError, setJoinError] = useState("");
+  const [isJoining, setIsJoining] = useState(false);
+
   const handleJoin = async (e) => {
     e.preventDefault();
-    if (!inviteCode) return;
-    await joinWorkspace(inviteCode);
-    setInviteCode("");
+    const trimmedCode = inviteCode.trim();
+    if (!trimmedCode || isJoining) return;
+    setJoinError("");
+    setIsJoining(true);
+    try {
+      await joinWorkspace(trimmedCode);
+      setInviteCode("");
+    } catch (error) {
+      setJoinError(error.response?.data?.error || "Failed to join workspace");
+    } finally {
+      setIsJoining(false);
+    }
   };
 
   if (loading) return (
@@ -113,10 +125,19 @@ export default function DashboardPage() {
                   className="w-full px-4 py-3 bg-slate-800 border border-slate-700 rounded-xl outline-none focus:ring-2 focus:ring-purple-500 transition-all font-mono uppercase tracking-widest placeholder:tracking-normal"
                   placeholder="Invite Code (e.g. XJ29P1)"
                   value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
+                  onChange={(e) => {
+                    setInviteCode(e.target.value);
+                    if (joinError) setJoinError("");
+                  }}
                 />
-                <button className="w-full py-3 bg-slate-100 hover:bg-white text-slate-950 font-semibold rounded-xl transition-all shadow-lg active:scale-[0.98]">
-                  Join Existing
+                {joinError ? (
+                  <p className="text-sm text-red-400">{joinError}</p>
+                ) : null}
+                <button
+                  disabled={isJoining}
+                  className={`w-full py-3 bg-slate-100 hover:bg-white text-slate-950 font-semibold rounded-xl transition-all shadow-lg active:scale-[0.98] ${isJoining ? "opacity-70 cursor-not-allowed" : ""}`}
+                >
+                  {isJoining ? "Joining..." : "Join Existing"}
                 </button>
               </form>
             </div>

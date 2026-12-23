@@ -22,8 +22,15 @@ const useWorkspaceStore = create((set) => ({
   },
   
   joinWorkspace: async (inviteCode) => {
-    const { data } = await api.post('/workspaces/join', { inviteCode });
-    set((state) => ({ workspaces: [...state.workspaces, data] }));
+    const { data } = await api.post('/workspaces/join', {
+      inviteCode: inviteCode.trim().toUpperCase(),
+    });
+    set((state) => ({
+      workspaces: state.workspaces.some((ws) => ws._id === data._id)
+        ? state.workspaces
+        : [...state.workspaces, data],
+    }));
+    return data;
   },
   
   setCurrentWorkspace: (workspace) => {
