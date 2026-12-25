@@ -80,7 +80,7 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
 
   const handleKeyDown = (e) => {
     const key = e.key.toLowerCase();
-    const movementKeys = ["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "s", "a", "d"];
+    const movementKeys = ["arrowup", "arrowdown", "arrowleft", "arrowright"];
     if (!movementKeys.includes(key)) return;
     
     e.preventDefault();
@@ -89,10 +89,10 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
     let nextY = y;
     const step = 20;
 
-    if (key === "arrowup" || key === "w") nextY -= step;
-    if (key === "arrowdown" || key === "s") nextY += step;
-    if (key === "arrowleft" || key === "a") nextX -= step;
-    if (key === "arrowright" || key === "d") nextX += step;
+    if (key === "arrowup") nextY -= step;
+    if (key === "arrowdown") nextY += step;
+    if (key === "arrowleft") nextX -= step;
+    if (key === "arrowright") nextX += step;
     
     const maxX = backgroundImage?.width || 1000;
     const maxY = backgroundImage?.height || 800;

@@ -9,6 +9,7 @@ const jwt = require('jsonwebtoken');
 
 const authRoutes = require('./routes/auth');
 const workspaceRoutes = require('./routes/workspace');
+const meetingRoutes = require('./routes/meeting');
 const { setupSocket } = require('./socket/presence');
 
 const app = express();
@@ -22,9 +23,16 @@ const io = new Server(server, {
 app.use(cors());
 app.use(express.json());
 
+// Make Socket.IO instance available inside route handlers
+app.use((req, res, next) => {
+  req.io = io;
+  next();
+});
+
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/workspaces', workspaceRoutes);
+app.use('/api/meetings', meetingRoutes);
 
 // Keep-alive ping endpoint
 app.get('/api/ping', (req, res) => res.send('pong'));

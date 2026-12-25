@@ -164,7 +164,14 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
           adaptiveStream: false,
           dynacast: false,
           videoCaptureDefaults: {
-            resolution: VideoPresets.h540.resolution,
+            resolution: VideoPresets.h720.resolution,
+          },
+          publishDefaults: {
+            simulcast: false,
+            videoEncoding: {
+              maxBitrate: 2_000_000,
+              maxFramerate: 30,
+            },
           },
         });
 

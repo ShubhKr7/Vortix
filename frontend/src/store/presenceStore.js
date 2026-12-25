@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 
 const usePresenceStore = create((set, get) => ({
   socket: null,
+  currentWorkspaceId: null,
   users: {}, // { userId: { x, y, name } }
   videos: {}, // { userId: HTMLVideoElement }
   
@@ -17,6 +18,14 @@ const usePresenceStore = create((set, get) => ({
     
     const socket = io(process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:5000', {
       auth: { token }
+    });
+
+    // Always (re)join the active workspace room on connect & reconnect
+    socket.on('connect', () => {
+      const wsId = get().currentWorkspaceId;
+      if (wsId) {
+        socket.emit('join_workspace', wsId);
+      }
     });
     
     // Initial users in workspace
@@ -56,8 +65,9 @@ const usePresenceStore = create((set, get) => ({
   },
   
   joinWorkspace: (workspaceId) => {
+    set({ currentWorkspaceId: workspaceId });
     const socket = get().socket;
-    if (socket) {
+    if (socket && socket.connected) {
       socket.emit('join_workspace', workspaceId);
     }
   },
@@ -73,7 +83,7 @@ const usePresenceStore = create((set, get) => ({
     const socket = get().socket;
     if (socket) {
       socket.disconnect();
-      set({ socket: null, users: {}, videos: {} });
+      set({ socket: null, currentWorkspaceId: null, users: {}, videos: {} });
     }
   }
 }));

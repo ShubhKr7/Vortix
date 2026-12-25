@@ -4,9 +4,12 @@ import { useParams, useRouter } from "next/navigation";
 import useAuthStore from "@/store/authStore";
 import useWorkspaceStore from "@/store/workspaceStore";
 import usePresenceStore from "@/store/presenceStore";
+import useMeetingStore from "@/store/meetingStore";
 import VirtualOffice from "@/components/Office/VirtualOffice";
 import MemberSearchModal from "@/components/Office/MemberSearchModal";
-import { ArrowLeft, Users, Shield, Copy, Check, Loader2, Mic, MicOff, Search, Video, VideoOff } from "lucide-react";
+import MeetingsModal from "@/components/Office/MeetingsModal";
+import MeetingRoom from "@/components/Meeting/MeetingRoom";
+import { ArrowLeft, Users, Shield, Copy, Check, Loader2, Mic, MicOff, Search, Video, VideoOff, MonitorUp } from "lucide-react";
 import api from "@/lib/api";
 
 export default function OfficePage() {
@@ -15,7 +18,17 @@ export default function OfficePage() {
   const canvasRef = useRef(null);
   const { user, token, isAuthenticated } = useAuthStore();
   const { currentWorkspace, setCurrentWorkspace } = useWorkspaceStore();
-  const { initSocket, joinWorkspace, disconnect, users } = usePresenceStore();
+  const { initSocket, joinWorkspace, disconnect, users, socket } = usePresenceStore();
+  const {
+    meetings,
+    activeMeeting,
+    isMeetingsOpen,
+    setMeetingsOpen,
+    fetchMeetings,
+    handleMeetingEnded,
+    resetMeetings,
+  } = useMeetingStore();
+  const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -34,6 +47,7 @@ export default function OfficePage() {
         setCurrentWorkspace(data);
         initSocket(token);
         joinWorkspace(id);
+        fetchMeetings(id);
         setLoading(false);
       } catch (err) {
         console.error("Failed to load workspace", err);
@@ -45,8 +59,33 @@ export default function OfficePage() {
 
     return () => {
       disconnect();
+      resetMeetings();
     };
-  }, [id, isAuthenticated, token, initSocket, joinWorkspace, disconnect, setCurrentWorkspace, router]);
+  }, [id, isAuthenticated, token, initSocket, joinWorkspace, disconnect, setCurrentWorkspace, fetchMeetings, resetMeetings, router]);
+
+  // Listen for real-time meeting updates over Socket.IO
+  useEffect(() => {
+    if (!socket || !id) return;
+
+    const onMeetingsUpdated = () => {
+      fetchMeetings(id);
+    };
+    const onMeetingEnded = ({ meetingId, endedBy }) => {
+      handleMeetingEnded(meetingId);
+      setToast(`${endedBy || "An employee"} ended the meeting`);
+      setTimeout(() => setToast(null), 4000);
+    };
+
+    socket.on("connect", onMeetingsUpdated);
+    socket.on("meetings_updated", onMeetingsUpdated);
+    socket.on("meeting_ended", onMeetingEnded);
+
+    return () => {
+      socket.off("connect", onMeetingsUpdated);
+      socket.off("meetings_updated", onMeetingsUpdated);
+      socket.off("meeting_ended", onMeetingEnded);
+    };
+  }, [socket, id, fetchMeetings, handleMeetingEnded]);
 
   const copyInvite = () => {
     navigator.clipboard.writeText(currentWorkspace?.inviteCode);
@@ -138,11 +177,29 @@ export default function OfficePage() {
 
       {/* Main Area */}
       <main className="flex-1 relative bg-[radial-gradient(circle_at_center,_rgba(30,41,59,0.3)_0%,_transparent_70%)]">
+        {/* Side Meetings Button */}
+        <div className="absolute left-6 top-20 z-10">
+          <button
+            onClick={() => setMeetingsOpen(true)}
+            className="glass px-4 py-3 rounded-xl glow hover:scale-105 active:scale-95 transition-all text-indigo-300 flex items-center space-x-2 border border-indigo-500/30"
+            title="Private Meetings & Screen Share"
+          >
+            <MonitorUp size={18} />
+            <span className="text-[10px] font-bold uppercase tracking-widest">Meetings</span>
+            {meetings.length > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold leading-none">
+                {meetings.length}
+              </span>
+            )}
+          </button>
+        </div>
+
         <VirtualOffice 
           ref={canvasRef} 
           workspaceId={id} 
           muted={muted} 
           cameraEnabled={cameraEnabled} 
+          paused={!!activeMeeting}
         />
       </main>
       
@@ -175,6 +232,27 @@ export default function OfficePage() {
         onTeleport={handleTeleport}
         currentUserId={user?.id || user?._id}
       />
+
+      <MeetingsModal
+        isOpen={isMeetingsOpen}
+        onClose={() => setMeetingsOpen(false)}
+        workspaceId={id}
+        workspaceMembers={currentWorkspace?.members || []}
+        currentUserId={user?.id || user?._id}
+      />
+
+      {activeMeeting && (
+        <MeetingRoom
+          meeting={activeMeeting}
+          workspaceMembers={currentWorkspace?.members || []}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[150] px-5 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-slate-100 text-sm font-medium shadow-2xl">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
