@@ -45,8 +45,10 @@ const usePresenceStore = create((set, get) => ({
     socket.on('user_left', (userId) => {
       set((state) => {
         const newUsers = { ...state.users };
+        const newVideos = { ...state.videos };
         delete newUsers[userId];
-        return { users: newUsers };
+        delete newVideos[userId];
+        return { users: newUsers, videos: newVideos };
       });
     });
     
@@ -71,7 +73,7 @@ const usePresenceStore = create((set, get) => ({
     const socket = get().socket;
     if (socket) {
       socket.disconnect();
-      set({ socket: null, users: {} });
+      set({ socket: null, users: {}, videos: {} });
     }
   }
 }));

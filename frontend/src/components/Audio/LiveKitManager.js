@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
-import { Room, RoomEvent, VideoPresets, Participant, Track, RemoteTrackPublication } from "livekit-client";
+import { useEffect, useState, useRef, useCallback } from "react";
+import { Room, RoomEvent, VideoPresets, Track } from "livekit-client";
 import useAuthStore from "@/store/authStore";
 import usePresenceStore from "@/store/presenceStore";
 import api from "@/lib/api";
@@ -10,44 +10,141 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
   const { users, setVideo } = usePresenceStore();
   const [room, setRoom] = useState(null);
   const audioRefs = useRef({});
+  const videoRefs = useRef({});
+  const localVideoRef = useRef(null);
+  const mutedRef = useRef(muted);
+  const cameraEnabledRef = useRef(cameraEnabled);
 
   useEffect(() => {
-    if (room && room.localParticipant) {
-        if (cameraEnabled) {
-            console.log("📸 Attempting to enable camera...");
-            room.localParticipant.setCameraEnabled(true).then(() => {
-                // Wait for the track to be published and available
-                setTimeout(() => {
-                    const publications = Array.from(room.localParticipant.videoTrackPublications.values());
-                    const videoPub = publications.find(p => p.videoTrack);
-                    
-                    if (videoPub && videoPub.videoTrack) {
-                        console.log("✅ Local video track found, attaching...");
-                        const el = videoPub.videoTrack.attach();
-                        el.style.display = 'none';
-                        el.muted = true;
-                        el.play().then(() => {
-                            console.log(`🎥 Video playing! Size: ${el.videoWidth}x${el.videoHeight}`);
-                            setVideo(user.id || user._id, el);
-                        }).catch(e => console.error("❌ Video play failed:", e));
-                        document.body.appendChild(el);
-                    } else {
-                        console.warn("⚠️ Camera enabled but no video track found in publications.");
-                    }
-                }, 1000);
-            }).catch(err => {
-                console.error("❌ setCameraEnabled failed:", err);
-            });
-        } else {
-            console.log("📸 Turning camera off...");
-            room.localParticipant.setCameraEnabled(false);
-            setVideo(user.id || user._id, null);
-        }
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    cameraEnabledRef.current = cameraEnabled;
+  }, [cameraEnabled]);
+
+  const userId = user?.id || user?._id;
+
+  const getRoomId = (x, y) => {
+    if (!layout || !layout.rooms) return 'open-space';
+    const foundRoom = layout.rooms.find(r =>
+      x >= r.x && x <= r.x + r.width &&
+      y >= r.y && y <= r.y + r.height
+    );
+    return foundRoom ? foundRoom.id : 'open-space';
+  };
+
+  const cleanupVideoElement = useCallback((identity, isLocal = false) => {
+    if (isLocal) {
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = null;
+        localVideoRef.current.remove();
+        localVideoRef.current = null;
+      }
+    } else {
+      const existing = videoRefs.current[identity];
+      if (existing) {
+        existing.srcObject = null;
+        existing.remove();
+        delete videoRefs.current[identity];
+      }
     }
-  }, [cameraEnabled, room, user?.id, user?._id, setVideo]);
+    setVideo(identity, null);
+  }, [setVideo]);
 
+  const attachVideoTrack = useCallback((track, identity, isLocal = false) => {
+    if (!track || !identity) return;
+
+    // Clean up any previous element for this participant
+    if (isLocal) {
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = null;
+        localVideoRef.current.remove();
+        localVideoRef.current = null;
+      }
+    } else if (videoRefs.current[identity]) {
+      videoRefs.current[identity].srcObject = null;
+      videoRefs.current[identity].remove();
+      delete videoRefs.current[identity];
+    }
+
+    const element = track.attach();
+    element.autoplay = true;
+    element.playsInline = true;
+    element.muted = true; // Audio is handled separately via proximity audio track
+    element.style.position = 'fixed';
+    element.style.left = '-9999px';
+    element.style.top = '-9999px';
+    element.style.width = '320px';
+    element.style.height = '240px';
+    element.style.pointerEvents = 'none';
+    element.style.opacity = '0.01';
+
+    document.body.appendChild(element);
+
+    if (isLocal) {
+      localVideoRef.current = element;
+    } else {
+      videoRefs.current[identity] = element;
+    }
+
+    const notifyReady = () => {
+      if (element.videoWidth > 0 && element.videoHeight > 0) {
+        setVideo(identity, element);
+      }
+    };
+
+    element.addEventListener('loadeddata', notifyReady);
+    element.addEventListener('playing', notifyReady);
+    element.addEventListener('resize', notifyReady);
+
+    const playPromise = element.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise.then(notifyReady).catch(() => {});
+    }
+
+    // In case frames are already available
+    notifyReady();
+  }, [setVideo]);
+
+  // Handle camera toggle after room is connected
   useEffect(() => {
+    if (!room || !room.localParticipant || !userId) return;
+    let cancelled = false;
+
+    const syncCamera = async () => {
+      try {
+        if (cameraEnabled) {
+          await room.localParticipant.setCameraEnabled(true);
+          if (cancelled) return;
+
+          const videoPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+          const videoTrack = videoPub?.track || videoPub?.videoTrack;
+          if (videoTrack) {
+            attachVideoTrack(videoTrack, userId, true);
+          }
+        } else {
+          await room.localParticipant.setCameraEnabled(false);
+          if (cancelled) return;
+          cleanupVideoElement(userId, true);
+        }
+      } catch (err) {
+        console.error("Camera toggle failed:", err);
+      }
+    };
+
+    syncCamera();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cameraEnabled, room, userId, attachVideoTrack, cleanupVideoElement]);
+
+  // Connect to LiveKit room
+  useEffect(() => {
+    if (!workspaceId || !token || !userId) return;
     let activeRoom = null;
+    let isUnmounted = false;
 
     const connectToRoom = async () => {
       try {
@@ -56,28 +153,35 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
             Authorization: `Bearer ${token}`,
           },
         });
+        if (isUnmounted) return;
+
         const liveKitUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || 'ws://localhost:7880';
-        
+
+        // adaptiveStream MUST be false because video elements are drawn onto a Konva <canvas>
+        // rather than displayed visibly in the DOM. dynacast: false ensures instant delivery
+        // to every member in the office without pause/resume lag.
         activeRoom = new Room({
-          adaptiveStream: true,
-          dynacast: true,
+          adaptiveStream: false,
+          dynacast: false,
           videoCaptureDefaults: {
-            resolution: VideoPresets.h720.resolution,
+            resolution: VideoPresets.h540.resolution,
           },
+        });
+
+        activeRoom.on(RoomEvent.TrackPublished, (publication) => {
+          if (publication.kind === Track.Kind.Video && !publication.isSubscribed) {
+            publication.setSubscribed(true);
+          }
         });
 
         activeRoom.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
           if (track.kind === Track.Kind.Audio) {
             const element = track.attach();
+            element.autoplay = true;
             audioRefs.current[participant.identity] = element;
             document.body.appendChild(element);
           } else if (track.kind === Track.Kind.Video) {
-            const element = track.attach();
-            element.classList.add('hidden-video');
-            element.style.display = 'none';
-            element.play().catch(() => {}); // Force remote video to start
-            document.body.appendChild(element);
-            setVideo(participant.identity, element);
+            attachVideoTrack(track, participant.identity, false);
           }
         });
 
@@ -90,28 +194,84 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
               delete audioRefs.current[participant.identity];
             }
           } else if (track.kind === Track.Kind.Video) {
-            const tracks = track.detach();
-            tracks.forEach(el => el.remove());
-            setVideo(participant.identity, null);
+            track.detach().forEach((el) => el.remove());
+            cleanupVideoElement(participant.identity, false);
           }
         });
 
-        await activeRoom.connect(liveKitUrl, data.token);
+        activeRoom.on(RoomEvent.TrackMuted, (publication, participant) => {
+          if (publication.kind === Track.Kind.Video) {
+            const isLocal = participant.identity === userId;
+            setVideo(participant.identity, null);
+            if (!isLocal && videoRefs.current[participant.identity]) {
+              // Keep element ready or clean up; clearing from store switches back to initials
+            }
+          }
+        });
+
+        activeRoom.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+          if (publication.kind === Track.Kind.Video) {
+            const isLocal = participant.identity === userId;
+            const track = publication.track || publication.videoTrack;
+            if (track) {
+              attachVideoTrack(track, participant.identity, isLocal);
+            }
+          }
+        });
+
+        activeRoom.on(RoomEvent.LocalTrackPublished, (publication) => {
+          if (publication.kind === Track.Kind.Video && publication.track) {
+            attachVideoTrack(publication.track, userId, true);
+          }
+        });
+
+        activeRoom.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+          if (publication.kind === Track.Kind.Video) {
+            cleanupVideoElement(userId, true);
+          }
+        });
+
+        activeRoom.on(RoomEvent.ParticipantDisconnected, (participant) => {
+          const audioEl = audioRefs.current[participant.identity];
+          if (audioEl) {
+            audioEl.remove();
+            delete audioRefs.current[participant.identity];
+          }
+          cleanupVideoElement(participant.identity, false);
+        });
+
+        await activeRoom.connect(liveKitUrl, data.token, {
+          autoSubscribe: true,
+        });
+
+        if (isUnmounted) {
+          activeRoom.disconnect();
+          return;
+        }
+
+        // Ensure all already-published remote video tracks are subscribed & attached
+        activeRoom.remoteParticipants.forEach((participant) => {
+          const videoPub = participant.getTrackPublication(Track.Source.Camera);
+          if (videoPub) {
+            if (!videoPub.isSubscribed) {
+              videoPub.setSubscribed(true);
+            } else if (videoPub.track && !videoPub.isMuted) {
+              attachVideoTrack(videoPub.track, participant.identity, false);
+            }
+          }
+        });
+
         setRoom(activeRoom);
 
-        // Publish local audio and video
-        await activeRoom.localParticipant.setMicrophoneEnabled(!muted);
-        await activeRoom.localParticipant.setCameraEnabled(cameraEnabled);
-        
-        // Store local video
-        if (cameraEnabled) {
-             const track = Array.from(activeRoom.localParticipant.videoTrackPublications.values())[0]?.track;
-             if (track) {
-                 const el = track.attach();
-                 el.style.display = 'none';
-                 document.body.appendChild(el);
-                 setVideo(user.id || user._id, el);
-             }
+        // Publish local audio and initial camera state
+        await activeRoom.localParticipant.setMicrophoneEnabled(!mutedRef.current);
+        if (cameraEnabledRef.current) {
+          await activeRoom.localParticipant.setCameraEnabled(true);
+          const videoPub = activeRoom.localParticipant.getTrackPublication(Track.Source.Camera);
+          const videoTrack = videoPub?.track || videoPub?.videoTrack;
+          if (videoTrack) {
+            attachVideoTrack(videoTrack, userId, true);
+          }
         }
       } catch (err) {
         console.warn("LiveKit connection skipped (Server offline?):", err.message);
@@ -121,13 +281,22 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
     connectToRoom();
 
     return () => {
+      isUnmounted = true;
       if (activeRoom) {
         activeRoom.disconnect();
       }
-      Object.values(audioRefs.current).forEach(el => el.remove());
-      setVideo(user?.id || user?._id, null);
+      setRoom(null);
+      Object.values(audioRefs.current).forEach((el) => el.remove());
+      audioRefs.current = {};
+      Object.keys(videoRefs.current).forEach((id) => {
+        videoRefs.current[id].srcObject = null;
+        videoRefs.current[id].remove();
+        setVideo(id, null);
+      });
+      videoRefs.current = {};
+      cleanupVideoElement(userId, true);
     };
-  }, [workspaceId, token]);
+  }, [workspaceId, token, userId, attachVideoTrack, cleanupVideoElement, setVideo]);
 
   useEffect(() => {
     if (room && room.localParticipant) {
@@ -135,15 +304,21 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
     }
   }, [muted, room]);
 
-  // Proximity Logic
+  // Proximity Logic (audio only; video is always visible to every member in the office)
   useEffect(() => {
-    if (!room || !user) return;
+    if (!room || !userId) return;
 
     const interval = setInterval(() => {
-      const myPos = users[user.id || user._id];
-      if (!myPos) return;
+      const myPos = users[userId];
 
       room.remoteParticipants.forEach((participant) => {
+        // Always ensure video stays subscribed regardless of position/proximity
+        const videoPub = participant.getTrackPublication(Track.Source.Camera);
+        if (videoPub && !videoPub.isSubscribed) {
+          videoPub.setSubscribed(true);
+        }
+
+        if (!myPos) return;
         const otherPos = users[participant.identity];
         if (!otherPos) return;
 
@@ -151,34 +326,27 @@ export default function LiveKitManager({ workspaceId, muted, cameraEnabled, layo
           Math.pow(myPos.x - otherPos.x, 2) + Math.pow(myPos.y - otherPos.y, 2)
         );
 
-        const threshold = 310; // Proximity threshold
+        const threshold = 150;
         const myRoomId = getRoomId(myPos.x, myPos.y);
         const otherRoomId = getRoomId(otherPos.x, otherPos.y);
-        
-        // Find audio and video track publications
-        const audioPub = participant.getTrackPublication(Track.Source.Microphone);
-        const videoPub = participant.getTrackPublication(Track.Source.Camera);
 
-        // ALWAYS subscribe to video if it's available (No proximity for video)
-        if (videoPub && !videoPub.isSubscribed) videoPub.setSubscribed(true);
+        const audioPub = participant.getTrackPublication(Track.Source.Microphone);
 
         if (distance < threshold && myRoomId === otherRoomId) {
-            // Subscribe to audio only when nearby and in same room
-            if (audioPub && !audioPub.isSubscribed) audioPub.setSubscribed(true);
-            
-            const element = audioRefs.current[participant.identity];
-            if (element) {
-                element.volume = Math.max(0, 1 - (distance / threshold));
-            }
+          if (audioPub && !audioPub.isSubscribed) audioPub.setSubscribed(true);
+
+          const element = audioRefs.current[participant.identity];
+          if (element) {
+            element.volume = Math.max(0, 1 - (distance / threshold));
+          }
         } else {
-            // Unsubscribe from audio when far away or in different rooms
-            if (audioPub && audioPub.isSubscribed) audioPub.setSubscribed(false);
+          if (audioPub && audioPub.isSubscribed) audioPub.setSubscribed(false);
         }
       });
     }, 500);
 
     return () => clearInterval(interval);
-  }, [room, users, user?.id, user?._id]);
+  }, [room, users, userId]);
 
   return null;
 }

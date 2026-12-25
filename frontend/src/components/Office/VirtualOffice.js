@@ -16,7 +16,7 @@ const VirtualOffice = React.forwardRef(({ workspaceId, muted, cameraEnabled }, r
     <>
       <OfficeCanvas 
         ref={ref}
-        userId={user.id} 
+        userId={user.id || user._id} 
         userName={user.name} 
         layout={currentWorkspace.layout} 
       />

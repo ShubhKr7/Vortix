@@ -14,14 +14,23 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
   const containerRef = useRef(null);
   const posRef = useRef({ x: 500, y: 400 });
 
-  // Video Animation Loop for real-time frames
+  // Video Animation Loop for real-time frames (reads live store state to avoid stale closure)
   const layerRef = useRef(null);
   useEffect(() => {
     if (!layerRef.current) return;
-    const anim = new Konva.Animation(() => {}, layerRef.current);
+
+    const anim = new Konva.Animation(() => {
+      const currentVideos = usePresenceStore.getState().videos;
+      return Object.values(currentVideos).some(
+        (v) => v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0
+      );
+    }, layerRef.current);
+
     anim.start();
-    return () => anim.stop();
-  }, [backgroundImage]);
+    return () => {
+      anim.stop();
+    };
+  }, [dimensions.width, dimensions.height]);
 
   React.useImperativeHandle(ref, () => ({
     teleportTo: (x, y) => {
@@ -181,7 +190,8 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
 
       {dimensions.width > 0 && dimensions.height > 0 && (
       <Stage width={dimensions.width} height={dimensions.height} onClick={handleCanvasClick}>
-        <Layer ref={layerRef}>
+        {/* Static background layer so video redraws don't re-render shadowBlur every frame */}
+        <Layer listening={false}>
           <Group x={offsetX} y={offsetY} scaleX={scale} scaleY={scale}>
             {backgroundImage && (
               <KonvaImage
@@ -193,8 +203,24 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
                 shadowColor="rgba(0,0,0,0.5)"
               />
             )}
+          </Group>
+        </Layer>
 
-            {Object.entries(users).map(([id, user]) => (
+        {/* Animated users / live video layer */}
+        <Layer ref={layerRef}>
+          <Group x={offsetX} y={offsetY} scaleX={scale} scaleY={scale}>
+            {Object.entries(users).map(([id, user]) => {
+              const videoEl = videos[id];
+              const hasVideo =
+                videoEl &&
+                videoEl.readyState >= 2 &&
+                videoEl.videoWidth > 0 &&
+                videoEl.videoHeight > 0;
+              const cropSize = hasVideo
+                ? Math.min(videoEl.videoWidth, videoEl.videoHeight)
+                : 0;
+
+              return (
               <Group key={id} x={user.x} y={user.y}>
                 {id === userId && (
                   <Circle radius={30} stroke="#3b82f6" strokeWidth={2} dash={[5, 5]} opacity={0.5} />
@@ -213,20 +239,19 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
                         stroke="#fff"
                         strokeWidth={2}
                     />
-                    {/* Live Video Frame */}
                     {/* Live Video Frame with Fallback Initials */}
-                    {videos[id] && videos[id].videoWidth > 0 ? (
+                    {hasVideo ? (
                         <KonvaImage
-                          image={videos[id]}
+                          image={videoEl}
                           x={-24}
                           y={-24}
                           width={48}
                           height={48}
                           crop={{
-                            x: (videos[id].videoWidth - Math.min(videos[id].videoWidth, videos[id].videoHeight)) / 2,
-                            y: (videos[id].videoHeight - Math.min(videos[id].videoWidth, videos[id].videoHeight)) / 2,
-                            width: Math.min(videos[id].videoWidth, videos[id].videoHeight),
-                            height: Math.min(videos[id].videoWidth, videos[id].videoHeight)
+                            x: (videoEl.videoWidth - cropSize) / 2,
+                            y: (videoEl.videoHeight - cropSize) / 2,
+                            width: cropSize,
+                            height: cropSize
                           }}
                         />
                     ) : (
@@ -247,7 +272,8 @@ const OfficeCanvas = React.forwardRef(({ userId, userName, layout }, ref) => {
                     <Text text={user.name} fontSize={11} fontStyle="bold" fill="#f8fafc" align="center" width={100} offsetX={50} y={4} />
                 </Group>
               </Group>
-            ))}
+              );
+            })}
           </Group>
         </Layer>
       </Stage>
