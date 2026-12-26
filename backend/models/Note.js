@@ -35,6 +35,10 @@ const noteSchema = new mongoose.Schema({
     enum: ['yellow', 'pink', 'blue', 'green', 'purple', 'orange'],
     default: 'yellow',
   },
+  sharedWith: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+  }],
 }, { timestamps: true });
 
 module.exports = mongoose.model('Note', noteSchema);

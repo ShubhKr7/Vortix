@@ -12,6 +12,7 @@ import {
   Check,
   Loader2,
   FolderPlus,
+  Share2,
 } from "lucide-react";
 import useNoteStore from "@/store/noteStore";
 
@@ -59,36 +60,35 @@ const COLOR_KEYS = Object.keys(MIRO_COLORS);
 function StickyCard({
   note,
   currentUserId,
-  existingGroups,
-  onUpdate,
+  onView,
+  onEdit,
   onDelete,
+  onShare,
+  workspaceMembers = [],
 }) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editContent, setEditContent] = useState(note.content);
-  const [editColor, setEditColor] = useState(note.color || "yellow");
-  const [editGroup, setEditGroup] = useState(note.group || "General");
-  const [isNewGroup, setIsNewGroup] = useState(false);
-  const [newGroupName, setNewGroupName] = useState("");
+  const [isSharing, setIsSharing] = useState(false);
+  const [sharedSelection, setSharedSelection] = useState([]);
   const [saving, setSaving] = useState(false);
 
-  const palette = MIRO_COLORS[isEditing ? editColor : note.color] || MIRO_COLORS.yellow;
+  const palette = MIRO_COLORS[note.color] || MIRO_COLORS.yellow;
   const isOwner =
     (note.authorId?._id || note.authorId)?.toString() === currentUserId?.toString();
+  const isPrivate = note.visibility === "private";
+  const sharedList = note.sharedWith || [];
+  const otherMembers = workspaceMembers.filter(
+    (m) => (m._id || m.id)?.toString() !== currentUserId?.toString()
+  );
 
-  const handleSave = async () => {
-    const trimmed = editContent.trim();
-    if (!trimmed) return;
-    const finalGroup = isNewGroup ? newGroupName.trim() || "General" : editGroup;
+  const openShare = () => {
+    setSharedSelection(sharedList.map((u) => (u._id || u).toString()));
+    setIsSharing(true);
+  };
+
+  const handleSaveShare = async () => {
     setSaving(true);
     try {
-      await onUpdate(note._id, {
-        content: trimmed,
-        color: editColor,
-        group: finalGroup,
-      });
-      setIsEditing(false);
-      setIsNewGroup(false);
-      setNewGroupName("");
+      await onShare(note._id, sharedSelection);
+      setIsSharing(false);
     } finally {
       setSaving(false);
     }
@@ -96,7 +96,10 @@ function StickyCard({
 
   return (
     <div
-      className="relative group flex flex-col justify-between p-4 min-h-[190px] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl"
+      onClick={() => {
+        if (!isSharing) onView(note);
+      }}
+      className="relative group flex flex-col justify-between p-4 min-h-[190px] cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl"
       style={{
         backgroundColor: palette.bg,
         color: palette.text,
@@ -114,88 +117,50 @@ function StickyCard({
         }}
       />
 
-      {isEditing ? (
+      {isSharing ? (
         <div className="flex flex-col flex-1 gap-2">
-          {/* Color swatches */}
-          <div className="flex items-center space-x-1.5">
-            {COLOR_KEYS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setEditColor(key)}
-                className={`w-4 h-4 rounded-full border transition-transform ${
-                  editColor === key
-                    ? "border-slate-900 scale-125"
-                    : "border-black/20 hover:scale-110"
-                }`}
-                style={{ backgroundColor: MIRO_COLORS[key].swatch }}
-                title={key}
-              />
-            ))}
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1">
+              <Share2 size={12} /> Share Private Note
+            </span>
           </div>
-
-          <textarea
-            value={editContent}
-            onChange={(e) => setEditContent(e.target.value)}
-            rows={4}
-            className="w-full flex-1 bg-transparent resize-none outline-none text-sm font-medium leading-snug placeholder:text-slate-500"
-            autoFocus
-          />
-
-          {/* Group selector */}
-          <div className="space-y-1">
-            {!isNewGroup ? (
-              <div className="flex items-center gap-1">
-                <select
-                  value={editGroup}
-                  onChange={(e) => setEditGroup(e.target.value)}
-                  className="flex-1 text-[11px] font-semibold bg-black/10 rounded px-2 py-1 outline-none text-slate-800"
-                >
-                  {existingGroups.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setIsNewGroup(true)}
-                  className="text-[11px] px-1.5 py-1 rounded bg-black/10 hover:bg-black/20 text-slate-800"
-                  title="New group"
-                >
-                  <FolderPlus size={12} />
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="New group name"
-                  className="flex-1 text-[11px] bg-white/60 rounded px-2 py-1 outline-none text-slate-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => setIsNewGroup(false)}
-                  className="text-[10px] font-bold px-1.5 py-1 rounded bg-black/10 text-slate-800"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-          </div>
-
+          {otherMembers.length === 0 ? (
+            <p className="text-xs text-slate-700 py-2">
+              No other employees in this workspace yet.
+            </p>
+          ) : (
+            <div className="flex-1 max-h-32 overflow-y-auto space-y-1 pr-1">
+              {otherMembers.map((member) => {
+                const mid = (member._id || member.id).toString();
+                const checked = sharedSelection.includes(mid);
+                return (
+                  <button
+                    key={mid}
+                    type="button"
+                    onClick={() =>
+                      setSharedSelection((prev) =>
+                        checked
+                          ? prev.filter((id) => id !== mid)
+                          : [...prev, mid]
+                      )
+                    }
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded text-[11px] font-semibold transition-all ${
+                      checked
+                        ? "bg-slate-900 text-white"
+                        : "bg-black/10 text-slate-800 hover:bg-black/20"
+                    }`}
+                  >
+                    <span className="truncate">{member.name}</span>
+                    {checked && <Check size={12} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="flex items-center justify-end gap-1.5 pt-1 pr-3">
             <button
               type="button"
-              onClick={() => {
-                setIsEditing(false);
-                setEditContent(note.content);
-                setEditColor(note.color || "yellow");
-                setEditGroup(note.group || "General");
-                setIsNewGroup(false);
-              }}
+              onClick={() => setIsSharing(false)}
               className="px-2 py-1 rounded text-[11px] font-semibold bg-black/10 hover:bg-black/20 text-slate-800"
             >
               Cancel
@@ -203,7 +168,7 @@ function StickyCard({
             <button
               type="button"
               disabled={saving}
-              onClick={handleSave}
+              onClick={handleSaveShare}
               className="px-2.5 py-1 rounded text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1"
             >
               <Check size={11} />
@@ -215,16 +180,36 @@ function StickyCard({
         <>
           {/* Hover actions */}
           <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              onClick={() => setIsEditing(true)}
-              className="p-1 rounded bg-black/10 hover:bg-black/20 text-slate-800"
-              title="Edit note"
-            >
-              <Pencil size={12} />
-            </button>
+            {isPrivate && isOwner && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openShare();
+                }}
+                className="p-1 rounded bg-black/10 hover:bg-black/20 text-slate-800"
+                title="Share private note"
+              >
+                <Share2 size={12} />
+              </button>
+            )}
+            {(!isPrivate || isOwner) && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(note);
+                }}
+                className="p-1 rounded bg-black/10 hover:bg-black/20 text-slate-800"
+                title="Edit note"
+              >
+                <Pencil size={12} />
+              </button>
+            )}
             {isOwner && (
               <button
-                onClick={() => onDelete(note._id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(note._id);
+                }}
                 className="p-1 rounded bg-black/10 hover:bg-red-600 hover:text-white text-slate-800 transition-colors"
                 title="Delete note"
               >
@@ -234,14 +219,18 @@ function StickyCard({
           </div>
 
           {/* Note content */}
-          <p className="text-[14px] font-medium leading-relaxed whitespace-pre-wrap break-words pr-10">
+          <p className="text-[14px] font-medium leading-relaxed whitespace-pre-wrap break-words pr-14">
             {note.content}
           </p>
 
           {/* Footer metadata */}
           <div className="mt-4 pt-2 border-t border-black/10 flex items-center justify-between text-[10px] font-semibold text-slate-700 pr-4">
-            <span className="truncate max-w-[120px]">
-              {note.authorId?.name || (isOwner ? "You" : "Member")}
+            <span className="truncate max-w-[140px]">
+              {isPrivate && !isOwner
+                ? `Shared by ${note.authorId?.name || "Member"}`
+                : isPrivate && sharedList.length > 0
+                ? `Shared with ${sharedList.length}`
+                : note.authorId?.name || (isOwner ? "You" : "Member")}
             </span>
             <span className="opacity-70 shrink-0">
               {note.createdAt
@@ -262,6 +251,7 @@ export default function NotesModal({
   isOpen,
   onClose,
   workspaceId,
+  workspaceMembers = [],
   currentUserId,
 }) {
   const {
@@ -272,14 +262,17 @@ export default function NotesModal({
     createNote,
     updateNote,
     deleteNote,
+    shareNote,
   } = useNoteStore();
 
   const [tab, setTab] = useState("public"); // "public" | "private"
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGroup, setSelectedGroup] = useState("ALL");
 
-  // Add note composer state
+  // Add / Edit / View sticky note state
   const [showAdd, setShowAdd] = useState(false);
+  const [editingNote, setEditingNote] = useState(null);
+  const [viewingNote, setViewingNote] = useState(null);
   const [newContent, setNewContent] = useState("");
   const [newColor, setNewColor] = useState("yellow");
   const [groupMode, setGroupMode] = useState("existing"); // "existing" | "new"
@@ -299,6 +292,8 @@ export default function NotesModal({
     setSearchQuery("");
     setSelectedGroup("ALL");
     setShowAdd(false);
+    setEditingNote(null);
+    setViewingNote(null);
     setFormError("");
   }, [tab]);
 
@@ -361,7 +356,39 @@ export default function NotesModal({
 
   if (!isOpen) return null;
 
-  const handleAddNote = async (e) => {
+  const openCreateComposer = () => {
+    setEditingNote(null);
+    setNewContent("");
+    setNewColor("yellow");
+    setGroupMode("existing");
+    setChosenGroup(groups[0] || "General");
+    setNewGroupInput("");
+    setFormError("");
+    setShowAdd(true);
+  };
+
+  const openEditComposer = (note) => {
+    setViewingNote(null);
+    setEditingNote(note);
+    setNewContent(note.content || "");
+    setNewColor(note.color || "yellow");
+    setGroupMode("existing");
+    setChosenGroup(note.group || "General");
+    setNewGroupInput("");
+    setFormError("");
+    setShowAdd(false);
+  };
+
+  const closeComposer = () => {
+    setShowAdd(false);
+    setEditingNote(null);
+    setNewContent("");
+    setNewGroupInput("");
+    setGroupMode("existing");
+    setFormError("");
+  };
+
+  const handleSaveNote = async (e) => {
     e.preventDefault();
     const trimmedContent = newContent.trim();
     if (!trimmedContent) {
@@ -377,19 +404,27 @@ export default function NotesModal({
     setFormError("");
     setSubmitting(true);
     try {
-      await createNote({
-        workspaceId,
-        visibility: tab,
-        group: finalGroup,
-        content: trimmedContent,
-        color: newColor,
-      });
-      setNewContent("");
-      setNewGroupInput("");
-      setGroupMode("existing");
-      setShowAdd(false);
+      if (editingNote) {
+        await updateNote(editingNote._id, {
+          content: trimmedContent,
+          color: newColor,
+          group: finalGroup,
+        });
+      } else {
+        await createNote({
+          workspaceId,
+          visibility: tab,
+          group: finalGroup,
+          content: trimmedContent,
+          color: newColor,
+        });
+      }
+      closeComposer();
     } catch (err) {
-      setFormError(err.response?.data?.error || "Failed to create note");
+      setFormError(
+        err.response?.data?.error ||
+          (editingNote ? "Failed to update note" : "Failed to create note")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -444,14 +479,11 @@ export default function NotesModal({
           </div>
 
           <button
-            onClick={() => {
-              setShowAdd(!showAdd);
-              setFormError("");
-            }}
+            onClick={() => (showAdd || editingNote ? closeComposer() : openCreateComposer())}
             className="mb-2 inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-all shadow-lg shadow-amber-500/20"
           >
             <Plus size={15} />
-            <span>{showAdd ? "Close" : "Add"}</span>
+            <span>{showAdd || editingNote ? "Close" : "Add"}</span>
           </button>
         </div>
 
@@ -514,125 +546,200 @@ export default function NotesModal({
             </div>
           )}
 
-          {/* Add Sticky Note Composer */}
-          {showAdd && (
-            <form
-              onSubmit={handleAddNote}
-              className="p-5 rounded-sm shadow-2xl max-w-md mx-auto space-y-3 relative"
-              style={{
-                backgroundColor: MIRO_COLORS[newColor].bg,
-                color: MIRO_COLORS[newColor].text,
-                borderRadius: "2px 2px 20px 2px",
-                boxShadow: "0 12px 28px rgba(0,0,0,0.4)",
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  {COLOR_KEYS.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setNewColor(key)}
-                      className={`w-5 h-5 rounded-full border transition-transform ${
-                        newColor === key
-                          ? "border-slate-900 scale-125"
-                          : "border-black/20 hover:scale-110"
-                      }`}
-                      style={{ backgroundColor: MIRO_COLORS[key].swatch }}
-                      title={key}
-                    />
-                  ))}
-                </div>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-black/10 text-slate-800">
-                  {tab}
-                </span>
-              </div>
+          {/* Centered Large Sticky Note Viewer */}
+          {viewingNote && !showAdd && !editingNote && (() => {
+            const viewPalette = MIRO_COLORS[viewingNote.color] || MIRO_COLORS.yellow;
+            const viewIsOwner =
+              (viewingNote.authorId?._id || viewingNote.authorId)?.toString() ===
+              currentUserId?.toString();
+            const viewIsPrivate = viewingNote.visibility === "private";
+            const canEditViewed = !viewIsPrivate || viewIsOwner;
 
-              <textarea
-                value={newContent}
-                onChange={(e) => setNewContent(e.target.value)}
-                rows={4}
-                placeholder="Write your sticky note..."
-                className="w-full bg-transparent resize-none outline-none text-[15px] font-medium leading-relaxed placeholder:text-slate-600"
-                autoFocus
-              />
-
-              {/* Group selection: existing or create new */}
-              <div className="space-y-2 pt-2 border-t border-black/10">
-                <div className="flex items-center gap-2 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode("existing")}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${
-                      groupMode === "existing"
-                        ? "bg-slate-900 text-white"
-                        : "bg-black/10 text-slate-800 hover:bg-black/20"
-                    }`}
-                  >
-                    Existing Group
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGroupMode("new")}
-                    className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
-                      groupMode === "new"
-                        ? "bg-slate-900 text-white"
-                        : "bg-black/10 text-slate-800 hover:bg-black/20"
-                    }`}
-                  >
-                    <FolderPlus size={12} />
-                    <span>New Group</span>
-                  </button>
-                </div>
-
-                {groupMode === "existing" ? (
-                  <select
-                    value={chosenGroup}
-                    onChange={(e) => setChosenGroup(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-white/60 border border-black/10 text-xs font-semibold text-slate-900 outline-none"
-                  >
-                    {groups.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={newGroupInput}
-                    onChange={(e) => setNewGroupInput(e.target.value)}
-                    placeholder="Enter new group name (e.g. Sprint Goals)"
-                    className="w-full px-3 py-2 rounded-lg bg-white/70 border border-black/10 text-xs font-semibold text-slate-900 placeholder:text-slate-500 outline-none"
-                  />
-                )}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAdd(false);
-                    setFormError("");
+            return (
+              <div
+                onClick={() => setViewingNote(null)}
+                className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="p-6 w-full max-w-md space-y-4 relative flex flex-col justify-between min-h-[280px]"
+                  style={{
+                    backgroundColor: viewPalette.bg,
+                    color: viewPalette.text,
+                    borderRadius: "2px 2px 22px 2px",
+                    boxShadow: "0 20px 45px rgba(0,0,0,0.55)",
                   }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-black/10 hover:bg-black/20 text-slate-900"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5"
-                >
-                  {submitting ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : (
-                    <Check size={13} />
-                  )}
-                  <span>Stick Note</span>
-                </button>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-black/10 text-slate-800">
+                      {viewingNote.group || "General"} • {viewingNote.visibility}
+                    </span>
+                    <button
+                      onClick={() => setViewingNote(null)}
+                      className="p-1 rounded-lg bg-black/10 hover:bg-black/20 text-slate-800"
+                      title="Close"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  <p className="text-[16px] font-medium leading-relaxed whitespace-pre-wrap break-words flex-1 max-h-[50vh] overflow-y-auto pr-1">
+                    {viewingNote.content}
+                  </p>
+
+                  <div className="pt-3 border-t border-black/10 flex items-center justify-between gap-2">
+                    <div className="text-[11px] font-semibold text-slate-700">
+                      {viewIsPrivate && !viewIsOwner
+                        ? `Shared by ${viewingNote.authorId?.name || "Member"}`
+                        : viewingNote.authorId?.name || (viewIsOwner ? "You" : "Member")}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {canEditViewed && (
+                        <button
+                          onClick={() => openEditComposer(viewingNote)}
+                          className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5"
+                        >
+                          <Pencil size={12} />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setViewingNote(null)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-black/10 hover:bg-black/20 text-slate-900"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </form>
+            );
+          })()}
+
+          {/* Centered Large Sticky Note Composer (for both Create & Edit) */}
+          {(showAdd || editingNote) && (
+            <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+              <form
+                onSubmit={handleSaveNote}
+                className="p-6 w-full max-w-md space-y-4 relative"
+                style={{
+                  backgroundColor: MIRO_COLORS[newColor].bg,
+                  color: MIRO_COLORS[newColor].text,
+                  borderRadius: "2px 2px 22px 2px",
+                  boxShadow: "0 20px 45px rgba(0,0,0,0.55)",
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    {COLOR_KEYS.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setNewColor(key)}
+                        className={`w-5 h-5 rounded-full border transition-transform ${
+                          newColor === key
+                            ? "border-slate-900 scale-125"
+                            : "border-black/20 hover:scale-110"
+                        }`}
+                        style={{ backgroundColor: MIRO_COLORS[key].swatch }}
+                        title={key}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-black/10 text-slate-800">
+                    {editingNote ? `Edit • ${editingNote.visibility}` : tab}
+                  </span>
+                </div>
+
+                {formError && (
+                  <p className="text-xs font-semibold text-red-700 bg-red-500/15 px-3 py-1.5 rounded-lg">
+                    {formError}
+                  </p>
+                )}
+
+                <textarea
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  rows={6}
+                  placeholder="Write your sticky note..."
+                  className="w-full bg-transparent resize-none outline-none text-[16px] font-medium leading-relaxed placeholder:text-slate-600"
+                  autoFocus
+                />
+
+                {/* Group selection: existing or create new */}
+                <div className="space-y-2 pt-2 border-t border-black/10">
+                  <div className="flex items-center gap-2 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setGroupMode("existing")}
+                      className={`px-2.5 py-1 rounded-lg transition-all ${
+                        groupMode === "existing"
+                          ? "bg-slate-900 text-white"
+                          : "bg-black/10 text-slate-800 hover:bg-black/20"
+                      }`}
+                    >
+                      Existing Group
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGroupMode("new")}
+                      className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
+                        groupMode === "new"
+                          ? "bg-slate-900 text-white"
+                          : "bg-black/10 text-slate-800 hover:bg-black/20"
+                      }`}
+                    >
+                      <FolderPlus size={12} />
+                      <span>New Group</span>
+                    </button>
+                  </div>
+
+                  {groupMode === "existing" ? (
+                    <select
+                      value={chosenGroup}
+                      onChange={(e) => setChosenGroup(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-white/60 border border-black/10 text-xs font-semibold text-slate-900 outline-none"
+                    >
+                      {groups.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={newGroupInput}
+                      onChange={(e) => setNewGroupInput(e.target.value)}
+                      placeholder="Enter new group name (e.g. Sprint Goals)"
+                      className="w-full px-3 py-2 rounded-lg bg-white/70 border border-black/10 text-xs font-semibold text-slate-900 placeholder:text-slate-500 outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeComposer}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-black/10 hover:bg-black/20 text-slate-900"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-1.5"
+                  >
+                    {submitting ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Check size={13} />
+                    )}
+                    <span>{editingNote ? "Save Changes" : "Stick Note"}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {/* Notes list */}
@@ -649,7 +756,7 @@ export default function NotesModal({
                   : `No ${tab} notes yet`}
               </p>
               <button
-                onClick={() => setShowAdd(true)}
+                onClick={openCreateComposer}
                 className="mt-4 inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold"
               >
                 <Plus size={14} />
@@ -675,9 +782,11 @@ export default function NotesModal({
                       key={note._id}
                       note={note}
                       currentUserId={currentUserId}
-                      existingGroups={groups}
-                      onUpdate={updateNote}
+                      workspaceMembers={workspaceMembers}
+                      onView={setViewingNote}
+                      onEdit={openEditComposer}
                       onDelete={deleteNote}
+                      onShare={shareNote}
                     />
                   ))}
                 </div>

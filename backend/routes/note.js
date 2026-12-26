@@ -45,9 +45,11 @@ router.get('/workspace/:workspaceId', authenticate, async (req, res) => {
       $or: [
         { visibility: 'public' },
         { visibility: 'private', authorId: req.userId },
+        { visibility: 'private', sharedWith: req.userId },
       ],
     })
       .populate('authorId', 'name email')
+      .populate('sharedWith', 'name email')
       .sort({ createdAt: -1 });
 
     res.json(notes);
@@ -127,12 +129,58 @@ router.put('/:noteId', authenticate, async (req, res) => {
     }
 
     await note.save();
-    const populated = await Note.findById(note._id).populate('authorId', 'name email');
+    const populated = await Note.findById(note._id)
+      .populate('authorId', 'name email')
+      .populate('sharedWith', 'name email');
 
     if (note.visibility === 'public') {
       notifyPublicNotes(req, note.workspaceId);
     }
 
+    res.json(populated);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+// Share a private note with specific workspace employee(s) (owner only)
+router.post('/:noteId/share', authenticate, async (req, res) => {
+  try {
+    const { noteId } = req.params;
+    const { userIds = [] } = req.body;
+
+    const note = await Note.findById(noteId);
+    if (!note) return res.status(404).json({ error: 'Note not found' });
+
+    if (note.authorId.toString() !== req.userId.toString()) {
+      return res.status(403).json({ error: 'Only the note author can share this note' });
+    }
+    if (note.visibility !== 'private') {
+      return res.status(400).json({ error: 'Only private notes need sharing' });
+    }
+
+    const workspace = await Workspace.findById(note.workspaceId);
+    if (!workspace) return res.status(404).json({ error: 'Workspace not found' });
+
+    const memberSet = new Set(workspace.members.map((m) => m.toString()));
+    const validIds = Array.isArray(userIds)
+      ? Array.from(
+          new Set(
+            userIds
+              .map((id) => id.toString())
+              .filter((id) => memberSet.has(id) && id !== req.userId.toString())
+          )
+        )
+      : [];
+
+    note.sharedWith = validIds;
+    await note.save();
+
+    const populated = await Note.findById(note._id)
+      .populate('authorId', 'name email')
+      .populate('sharedWith', 'name email');
+
+    notifyPublicNotes(req, note.workspaceId);
     res.json(populated);
   } catch (error) {
     res.status(400).json({ error: error.message });

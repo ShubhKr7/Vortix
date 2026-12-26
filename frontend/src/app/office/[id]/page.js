@@ -277,6 +277,7 @@ export default function OfficePage() {
         isOpen={isNotesOpen}
         onClose={() => setNotesOpen(false)}
         workspaceId={id}
+        workspaceMembers={currentWorkspace?.members || []}
         currentUserId={user?.id || user?._id}
       />
 

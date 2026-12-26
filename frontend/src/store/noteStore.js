@@ -52,6 +52,14 @@ const useNoteStore = create((set) => ({
     }));
   },
 
+  shareNote: async (noteId, userIds) => {
+    const { data } = await api.post(`/notes/${noteId}/share`, { userIds });
+    set((state) => ({
+      notes: state.notes.map((n) => (n._id === data._id ? data : n)),
+    }));
+    return data;
+  },
+
   resetNotes: () => {
     set({ notes: [], isNotesOpen: false, error: null });
   },
