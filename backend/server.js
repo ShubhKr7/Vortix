@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 const authRoutes = require('./routes/auth');
 const workspaceRoutes = require('./routes/workspace');
 const meetingRoutes = require('./routes/meeting');
+const noteRoutes = require('./routes/note');
 const { setupSocket } = require('./socket/presence');
 
 const app = express();
@@ -33,6 +34,7 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/workspaces', workspaceRoutes);
 app.use('/api/meetings', meetingRoutes);
+app.use('/api/notes', noteRoutes);
 
 // Keep-alive ping endpoint
 app.get('/api/ping', (req, res) => res.send('pong'));

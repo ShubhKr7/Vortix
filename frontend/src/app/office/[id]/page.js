@@ -5,11 +5,13 @@ import useAuthStore from "@/store/authStore";
 import useWorkspaceStore from "@/store/workspaceStore";
 import usePresenceStore from "@/store/presenceStore";
 import useMeetingStore from "@/store/meetingStore";
+import useNoteStore from "@/store/noteStore";
 import VirtualOffice from "@/components/Office/VirtualOffice";
 import MemberSearchModal from "@/components/Office/MemberSearchModal";
 import MeetingsModal from "@/components/Office/MeetingsModal";
+import NotesModal from "@/components/Office/NotesModal";
 import MeetingRoom from "@/components/Meeting/MeetingRoom";
-import { ArrowLeft, Users, Shield, Copy, Check, Loader2, Mic, MicOff, Search, Video, VideoOff, MonitorUp } from "lucide-react";
+import { ArrowLeft, Users, Shield, Copy, Check, Loader2, Mic, MicOff, Search, Video, VideoOff, MonitorUp, StickyNote } from "lucide-react";
 import api from "@/lib/api";
 
 export default function OfficePage() {
@@ -28,6 +30,13 @@ export default function OfficePage() {
     handleMeetingEnded,
     resetMeetings,
   } = useMeetingStore();
+  const {
+    notes,
+    isNotesOpen,
+    setNotesOpen,
+    fetchNotes,
+    resetNotes,
+  } = useNoteStore();
   const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -48,6 +57,7 @@ export default function OfficePage() {
         initSocket(token);
         joinWorkspace(id);
         fetchMeetings(id);
+        fetchNotes(id);
         setLoading(false);
       } catch (err) {
         console.error("Failed to load workspace", err);
@@ -60,15 +70,19 @@ export default function OfficePage() {
     return () => {
       disconnect();
       resetMeetings();
+      resetNotes();
     };
-  }, [id, isAuthenticated, token, initSocket, joinWorkspace, disconnect, setCurrentWorkspace, fetchMeetings, resetMeetings, router]);
+  }, [id, isAuthenticated, token, initSocket, joinWorkspace, disconnect, setCurrentWorkspace, fetchMeetings, resetMeetings, fetchNotes, resetNotes, router]);
 
-  // Listen for real-time meeting updates over Socket.IO
+  // Listen for real-time meeting & public note updates over Socket.IO
   useEffect(() => {
     if (!socket || !id) return;
 
     const onMeetingsUpdated = () => {
       fetchMeetings(id);
+    };
+    const onNotesUpdated = () => {
+      fetchNotes(id);
     };
     const onMeetingEnded = ({ meetingId, endedBy }) => {
       handleMeetingEnded(meetingId);
@@ -77,15 +91,19 @@ export default function OfficePage() {
     };
 
     socket.on("connect", onMeetingsUpdated);
+    socket.on("connect", onNotesUpdated);
     socket.on("meetings_updated", onMeetingsUpdated);
+    socket.on("notes_updated", onNotesUpdated);
     socket.on("meeting_ended", onMeetingEnded);
 
     return () => {
       socket.off("connect", onMeetingsUpdated);
+      socket.off("connect", onNotesUpdated);
       socket.off("meetings_updated", onMeetingsUpdated);
+      socket.off("notes_updated", onNotesUpdated);
       socket.off("meeting_ended", onMeetingEnded);
     };
-  }, [socket, id, fetchMeetings, handleMeetingEnded]);
+  }, [socket, id, fetchMeetings, fetchNotes, handleMeetingEnded]);
 
   const copyInvite = () => {
     navigator.clipboard.writeText(currentWorkspace?.inviteCode);
@@ -177,8 +195,8 @@ export default function OfficePage() {
 
       {/* Main Area */}
       <main className="flex-1 relative bg-[radial-gradient(circle_at_center,_rgba(30,41,59,0.3)_0%,_transparent_70%)]">
-        {/* Side Meetings Button */}
-        <div className="absolute left-6 top-20 z-10">
+        {/* Side Buttons: Meetings & Notes */}
+        <div className="absolute left-6 top-20 z-10 flex flex-col gap-2.5">
           <button
             onClick={() => setMeetingsOpen(true)}
             className="glass px-4 py-3 rounded-xl glow hover:scale-105 active:scale-95 transition-all text-indigo-300 flex items-center space-x-2 border border-indigo-500/30"
@@ -189,6 +207,20 @@ export default function OfficePage() {
             {meetings.length > 0 && (
               <span className="ml-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold leading-none">
                 {meetings.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setNotesOpen(true)}
+            className="glass px-4 py-3 rounded-xl glow hover:scale-105 active:scale-95 transition-all text-amber-300 flex items-center space-x-2 border border-amber-500/30"
+            title="Private & Public Sticky Notes"
+          >
+            <StickyNote size={18} />
+            <span className="text-[10px] font-bold uppercase tracking-widest">Notes</span>
+            {notes.length > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold leading-none">
+                {notes.length}
               </span>
             )}
           </button>
@@ -238,6 +270,13 @@ export default function OfficePage() {
         onClose={() => setMeetingsOpen(false)}
         workspaceId={id}
         workspaceMembers={currentWorkspace?.members || []}
+        currentUserId={user?.id || user?._id}
+      />
+
+      <NotesModal
+        isOpen={isNotesOpen}
+        onClose={() => setNotesOpen(false)}
+        workspaceId={id}
         currentUserId={user?.id || user?._id}
       />
 
